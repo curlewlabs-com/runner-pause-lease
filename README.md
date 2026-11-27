@@ -130,6 +130,41 @@ runner-pause-lease --repo OWNER/NAME --host-label-prefix host: status --host bui
 runner-pause-lease --repo OWNER/NAME --host-label-prefix host: reconcile
 ```
 
+### Or from Python
+
+The package root is the library behind the command, for a caller that binds
+it to its own fleet or wraps each command in a lock of its own:
+
+```python
+from datetime import UTC, datetime
+
+import runner_pause_lease
+
+fleet = runner_pause_lease.Fleet(repo="OWNER/NAME", host_label_prefix="host:")
+failures = runner_pause_lease.command_pause(fleet, ["build-1"], datetime.now(UTC))
+```
+
+- **`Fleet`** is what the options above set: the repository, the host label
+  prefix, the kept prefixes, and the token for the runner calls (`None` uses
+  the `gh` login).
+- **`command_pause`, `command_resume`, `command_status` and
+  `command_reconcile`** are the commands. Each takes the fleet and the moment
+  to decide at, so one run reads the clock once. They return how many things
+  failed, except `command_status`, which returns its exit status:
+  `QUIET_STATUS` inside a live window.
+- **`tracked_leases`** reads every lease issue and counts the ones that will
+  not parse, **`lease_for`** finds a host's open lease, and **`needs_restore`**
+  says whether a lease's labels are due back. A **`Lease`** is the record a
+  lease issue holds.
+- **`window_expiry`** is when a pause requested now would end, and
+  **`format_time`** writes a moment the way the lease issues do.
+- **`LEASE_LABEL`** is the label every lease issue carries.
+- **`Runner`** and **`routing_labels`** say which of a runner's labels a pause
+  of this fleet would take off.
+
+The modules behind these stay importable, but only the root's names are the
+interface.
+
 ### Commands
 
 - **`pause --host H...`** reconciles first, then pauses each host for four

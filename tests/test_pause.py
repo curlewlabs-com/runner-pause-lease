@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
 
+import runner_pause_lease as library
 from runner_pause_lease import pause
 from runner_pause_lease.labels import Fleet, Runner
 from runner_pause_lease.lease import LEASE_LABEL, Lease, lease_from_body
@@ -273,8 +274,8 @@ class FakeGitHub:
         return parsed
 
 
-class TestCommands(unittest.TestCase):
-    """The orderings the README promises, through the commands themselves."""
+class AgainstFakeGitHub(unittest.TestCase):
+    """Every gh call answered by a FakeGitHub holding three runners."""
 
     def setUp(self) -> None:
         self.github = FakeGitHub(
@@ -297,6 +298,10 @@ class TestCommands(unittest.TestCase):
 
     def labels(self, rid: int) -> list[str]:
         return self.github.runners[rid][1]
+
+
+class TestCommands(AgainstFakeGitHub):
+    """The orderings the README promises, through the commands themselves."""
 
     def test_the_lease_is_written_before_any_label_comes_off(self) -> None:
         self.assertEqual(pause.command_pause(FLEET, ["laptop"], NOW), 0)
@@ -531,6 +536,42 @@ class TestCommands(unittest.TestCase):
         self.github.issues[1]["body"] = "<!-- runner-quiet:{broken -->"
         self.assertEqual(pause.command_reconcile(FLEET, NOW), 1)
         self.assertEqual(pause.command_status(FLEET, "other", NOW), 1)
+
+
+class TestFromPython(AgainstFakeGitHub):
+    """A caller that binds the package to its fleet imports only the root.
+
+    Every name the README's "Or from Python" section offers is reached through
+    the package root here, so a name the root stops exporting fails this
+    rather than the caller's first run.
+    """
+
+    def test_a_pause_read_back_and_resumed_through_the_root(self) -> None:
+        fleet = library.Fleet(
+            repo="owner/name", host_label_prefix="host:", keep_label_prefixes=("vm:",)
+        )
+        # What a caller checks of its binding: which labels a pause takes off.
+        runner = library.Runner(2, "laptop-b", ("pool-b", "host:laptop", "vm:laptop-1"))
+        self.assertEqual(library.routing_labels(fleet, runner), ("pool-b",))
+
+        self.assertEqual(library.command_pause(fleet, ["laptop"], NOW), 0)
+        self.assertEqual(
+            library.command_status(fleet, "laptop", NOW), library.QUIET_STATUS
+        )
+        self.assertIn(library.LEASE_LABEL, self.github.issues[1]["labels"])
+        leases, unreadable = library.tracked_leases(fleet)
+        lease = library.lease_for(fleet, "laptop")
+        self.assertIsInstance(lease, library.Lease)
+        assert lease is not None
+        self.assertEqual((leases, unreadable), ([lease], 0))
+        self.assertEqual(lease.expires_at, library.window_expiry(NOW, lease.opened_at))
+        self.assertEqual(library.format_time(lease.expires_at), "2026-08-26T03:30:00Z")
+        self.assertFalse(library.needs_restore(lease, NOW))
+
+        self.assertEqual(library.command_resume(fleet, ["laptop"], NOW), 0)
+        self.assertEqual(self.labels(2), ["host:laptop", "vm:laptop-1", "pool-b"])
+        self.assertEqual(library.command_reconcile(fleet, NOW), 0)
+        self.assertEqual(library.command_status(fleet, "laptop", NOW), 0)
 
 
 if __name__ == "__main__":

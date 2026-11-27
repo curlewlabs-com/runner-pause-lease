@@ -34,7 +34,8 @@ def lease_title(host: str) -> str:
 
 # `state=all` is required: a reader that asks only for open issues concludes
 # that a host whose issue was closed by hand is routing again, before anything
-# restored it. One page: the bound is how many hosts are paused at once.
+# restored it. `per_page` sizes each request only, since
+# `tracked_leases` reads every page.
 LEASE_QUERY = f"labels={quote(LEASE_LABEL, safe='')}&state=all&per_page=100"
 
 MARKER_PREFIX = "<!-- runner-quiet:"
