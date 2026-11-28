@@ -96,6 +96,8 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("--repo is required outside GitHub Actions")
     if not arguments.host_label_prefix:
         parser.error("--host-label-prefix must not be empty")
+    if "" in arguments.keep_label_prefix:
+        parser.error("--keep-label-prefix must not be empty")
     fleet = Fleet(
         repo=arguments.repo,
         host_label_prefix=arguments.host_label_prefix,

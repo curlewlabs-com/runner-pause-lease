@@ -589,28 +589,50 @@ class TestFromPython(AgainstFakeGitHub):
         # Adding the window to local wall time would include the repeated hour.
         local = datetime(2026, 11, 1, 0, 30, tzinfo=ZoneInfo("America/Los_Angeles"))
         expected = datetime(2026, 11, 1, 11, 30, tzinfo=UTC)
+        self.assertEqual(library.window_expiry(local, local), expected)
         self.assertEqual(library.command_pause(FLEET, ["laptop"], local), 0)
         self.assertEqual(self.github.lease(1).expires_at, expected)
 
+    def test_a_lease_expires_during_the_repeated_hour(self) -> None:
+        # The second 01:15 comes after the first 01:45 in elapsed time.
+        local_zone = ZoneInfo("America/Los_Angeles")
+        opened_at = datetime(2026, 11, 1, 0, 30, tzinfo=local_zone)
+        expires_at = opened_at.replace(hour=1, minute=45)
+        now = opened_at.replace(hour=1, minute=15, fold=1)
+        lease = library.Lease("laptop", opened_at, expires_at, (), True)
+
+        self.assertTrue(library.needs_restore(lease, now))
+
 
 class TestPythonValidation(unittest.TestCase):
-    def test_fleet_rejects_an_empty_repository_or_host_prefix(self) -> None:
+    def test_fleet_rejects_an_empty_repository_or_prefix(self) -> None:
         # Every label matches an empty prefix, which could confirm an
         # ineffective pause with the runner still routing.
         with self.assertRaises(ValueError):
             library.Fleet(repo="", host_label_prefix="host:")
         with self.assertRaises(ValueError):
             library.Fleet(repo="owner/name", host_label_prefix="")
+        with self.assertRaises(ValueError):
+            library.Fleet(
+                repo="owner/name", host_label_prefix="host:", keep_label_prefixes=("",)
+            )
 
-    def test_pause_and_resume_reject_strings_before_calling_github(self) -> None:
+    def test_fleet_repr_keeps_the_admin_token_out_of_logs(self) -> None:
+        fleet = library.Fleet(
+            repo="owner/name", host_label_prefix="host:", admin_token="sample-secret"
+        )
+        self.assertNotIn("sample-secret", repr(fleet))
+
+    def test_pause_and_resume_reject_invalid_hosts_before_calling_github(self) -> None:
         # A string can select individual letters or another host by substring.
+        # An empty sequence would reconcile other hosts without touching a target.
         with mock.patch("subprocess.run", side_effect=AssertionError("called GitHub")):
             for command in (library.command_pause, library.command_resume):
-                with (
-                    self.subTest(command=command.__name__),
-                    self.assertRaises(TypeError),
-                ):
-                    command(FLEET, "build-1", NOW)
+                with self.subTest(command=command.__name__):
+                    with self.assertRaises(TypeError):
+                        command(FLEET, "build-1", NOW)
+                    with self.assertRaises(ValueError):
+                        command(FLEET, [], NOW)
 
     def test_commands_reject_naive_time_before_calling_github(self) -> None:
         # A naive time cannot be compared with the UTC expiry read from a lease.

@@ -69,17 +69,20 @@ CAP = timedelta(hours=12)
 QUIET_STATUS = 3
 
 
-def _decision_time(now: datetime) -> datetime:
-    if now.utcoffset() is None:
-        raise ValueError("now must be timezone-aware")
-    # The lease window measures elapsed time across local clock changes.
-    return now.astimezone(UTC)
+def _in_utc(moment: datetime) -> datetime:
+    if moment.utcoffset() is None:
+        raise ValueError("lease timestamps must be timezone-aware")
+    # Lease arithmetic and comparisons use instants across local clock changes.
+    return moment.astimezone(UTC)
 
 
 def _require_host_sequence(hosts: Sequence[str]) -> None:
     if isinstance(hosts, str):
         # Membership in a string can match another host by substring.
         raise TypeError("hosts must be a sequence of host names, such as a list")
+    if not hosts:
+        # Reconcile is a separate command and can change other hosts' routing.
+        raise ValueError("hosts must contain at least one host name")
 
 
 def window_expiry(
@@ -95,11 +98,11 @@ def window_expiry(
     `now` means the cap is spent, and the caller resumes instead of writing an
     already-expired lease.
     """
-    return min(now + window, opened_at + cap)
+    return min(_in_utc(now) + window, _in_utc(opened_at) + cap)
 
 
 def is_expired(lease: Lease, now: datetime) -> bool:
-    return now >= lease.expires_at
+    return _in_utc(now) >= _in_utc(lease.expires_at)
 
 
 def needs_restore(lease: Lease, now: datetime) -> bool:
@@ -209,6 +212,9 @@ def tracked_leases(fleet: Fleet) -> tuple[list[Lease], int]:
     Every page is read: nothing bounds how many issues carry the label. A
     reply that is not a list of pages of issues raises rather than reading as
     no leases, which would let every check after it pass.
+
+    To use this result for a routing change, hold the repository's shared
+    pause, resume, and reconcile lock from the read through the label update.
     """
     pages = json.loads(
         issue_api(
@@ -248,7 +254,8 @@ def lease_for(fleet: Fleet, host: str) -> Lease | None:
     """This host's open lease, if it has one.
 
     A closed lease can still owe a restore. For routing decisions use
-    `tracked_leases`, including its unreadable count.
+    `tracked_leases`, including its unreadable count, under the shared lock
+    from discovery through the routing update.
     """
     for lease in tracked_leases(fleet)[0]:
         if lease.host == host and not lease.closed:
@@ -493,14 +500,14 @@ def command_reconcile(fleet: Fleet, now: datetime) -> int:
     a failure in its own right: it may name a host stripped with nothing able
     to restore it, and the only useful response is a non-zero exit.
     """
-    now = _decision_time(now)
+    now = _in_utc(now)
     leases, unreadable = tracked_leases(fleet)
     return unreadable + reconcile_leases(fleet, leases, now)
 
 
 def command_pause(fleet: Fleet, hosts: Sequence[str], now: datetime) -> int:
     _require_host_sequence(hosts)
-    now = _decision_time(now)
+    now = _in_utc(now)
     failures = command_reconcile(fleet, now)
     leases, unreadable = tracked_leases(fleet)
     for host in dict.fromkeys(hosts):
@@ -579,7 +586,7 @@ def command_resume(fleet: Fleet, hosts: Sequence[str], now: datetime) -> int:
     again by active enforcement.
     """
     _require_host_sequence(hosts)
-    now = _decision_time(now)
+    now = _in_utc(now)
     leases, unreadable = tracked_leases(fleet)
     targets, remaining = partition_resume_targets(leases, hosts)
     failures = unreadable
@@ -612,7 +619,7 @@ def resume_lease(fleet: Fleet, lease: Lease) -> int:
 
 
 def command_status(fleet: Fleet, host: str, now: datetime) -> int:
-    now = _decision_time(now)
+    now = _in_utc(now)
     leases, unreadable = tracked_leases(fleet)
     lease = live_window(leases, host, now)
     if lease is not None:
