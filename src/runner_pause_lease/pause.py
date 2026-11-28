@@ -215,9 +215,10 @@ def tracked_leases(fleet: Fleet) -> tuple[list[Lease], int]:
 
     To use this result for a routing change, hold the repository's shared
     pause, resume, and reconcile lock from the read through the label update.
-    Defer the update if discovery fails, the unreadable count is nonzero, or a
-    tracked lease names the host. An expired or closed lease still owns routing
-    until restoration succeeds.
+    Check the host from the runner's single stable identity label. Defer if its
+    identity is missing or ambiguous, discovery fails, the unreadable count is
+    nonzero, or a tracked lease names that host. An expired or closed lease
+    still owns routing until restoration succeeds.
     """
     pages = json.loads(
         issue_api(

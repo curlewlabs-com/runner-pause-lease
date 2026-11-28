@@ -38,9 +38,10 @@ that fails leaves the lease in place and makes the run fail.
 
 ### Name your hosts with a label
 
-The tool finds a host's runners by one label of the form `<prefix><host>`, for
-example `host:build-1` on every runner of `build-1`. That label is never
-removed, so a paused host can still be found. Add it when you register each
+Give each runner one stable host identity label of the form `<prefix><host>`.
+Use a distinct host name for each host and the same label on all its runners,
+for example `host:build-1` on every runner of `build-1`. The tool preserves
+that label so a paused host can still be found. Add it when registering each
 runner (`./config.sh --labels host:build-1,...`) or in the repository's runner
 settings.
 
@@ -146,9 +147,11 @@ Use the same repository-wide lock for pauses, resumes, and reconciles,
 including scheduled runs and any CLI invocations that act on the repository.
 An overlapping restore can retire a lease while a pause still needs its
 record to restore labels. For a lease check that governs a routing change,
-hold that same lock from `tracked_leases` through the label update. Defer the
-update if the read fails, any issue is unreadable, or a tracked lease names the
-target host. This includes expired and closed leases that still own routing.
+hold that same lock from `tracked_leases` through the label update. Use the host
+from the runner's [single identity label](#name-your-hosts-with-a-label).
+Defer the update if the identity is missing or ambiguous, the read fails, any
+issue is unreadable, or a tracked lease names that host. This includes expired
+and closed leases that still own routing.
 
 Before running Python code, [create the lease label](#create-the-lease-label).
 In scheduled automation, [set both credentials](#give-it-two-credentials) and
