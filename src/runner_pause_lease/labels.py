@@ -45,8 +45,9 @@ class Fleet:
 
     Every invocation for the repository uses the same host and kept prefixes.
     Each runner carries exactly one stable host identity label because leases
-    identify runners' hosts by name. Restore outstanding leases before changing
-    the prefixes.
+    identify runners' hosts by name. Before changing the prefixes, hold the
+    repository lock and require successful lease discovery with no tracked
+    leases and no unreadable issues.
 
     `admin_token` is the credential for the runner endpoints, which need repo
     Administration. None uses ambient `gh` authentication. Lease issue calls

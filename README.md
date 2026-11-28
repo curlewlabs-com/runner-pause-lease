@@ -140,8 +140,9 @@ runner-pause-lease --repo OWNER/NAME --host-label-prefix host: reconcile
 
 Import the library from the package root to supply your own fleet binding.
 Use the same host and kept label prefixes across Python calls, CLI invocations,
-and scheduled reconciles in a repository. Change the prefixes after all leases
-have been restored.
+and scheduled reconciles in a repository. Before changing the prefixes, hold
+the repository lock and require a successful `tracked_leases` read with no
+tracked leases and no unreadable issues.
 
 Use the same repository-wide lock for pauses, resumes, and reconciles,
 including scheduled runs and any CLI invocations that act on the repository.
@@ -150,8 +151,8 @@ record to restore labels. For a lease check that governs a routing change,
 hold that same lock from `tracked_leases` through the label update. Use the host
 from the runner's [single identity label](#name-your-hosts-with-a-label).
 Defer the update if the identity is missing or ambiguous, the read fails, any
-issue is unreadable, or a tracked lease names that host. This includes expired
-and closed leases that still own routing.
+issue is unreadable, or a tracked lease names that host. A lease still owns
+routing while discovery tracks its issue, even after runner labels are restored.
 
 Before running Python code, [create the lease label](#create-the-lease-label).
 In scheduled automation, [set both credentials](#give-it-two-credentials) and
