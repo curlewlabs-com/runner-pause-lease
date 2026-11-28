@@ -66,6 +66,10 @@ The workflow example creates the label before running the command.
 The workflow needs both legs. The dispatch pauses or resumes a host; the
 schedule is the reconciler that brings every host back.
 
+Copy the exact pipx command from the
+[latest release notes](https://github.com/curlewlabs-com/runner-pause-lease/releases/latest)
+into the Install step, where the example shows `<tag>`.
+
 ```yaml
 name: Runner pause
 
@@ -104,7 +108,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh label create ci-quiet --force --repo "$GITHUB_REPOSITORY" --color FBCA04 --description "A runner pause owns this host's routing"
       - name: Install
-        run: pipx install git+https://github.com/curlewlabs-com/runner-pause-lease@v0.2.0
+        run: pipx install 'git+https://github.com/curlewlabs-com/runner-pause-lease@<tag>'
       - name: Pause, resume, or reconcile
         env:
           GH_TOKEN: ${{ github.token }}
