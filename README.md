@@ -130,6 +130,62 @@ runner-pause-lease --repo OWNER/NAME --host-label-prefix host: status --host bui
 runner-pause-lease --repo OWNER/NAME --host-label-prefix host: reconcile
 ```
 
+### Or from Python
+
+Import the library from the package root to supply your own fleet binding.
+Use the same repository-wide lock for pauses, resumes, and reconciles,
+including scheduled runs and any CLI invocations that act on the repository.
+An overlapping restore can retire a lease while a pause still needs its
+record to restore labels. For a lease check that governs a routing change,
+hold that same lock from the lease read through the label update. A pause
+between the check and the update could leave a paused runner routing again.
+
+In scheduled automation, [set both credentials](#give-it-two-credentials)
+and pass the runner admin token explicitly when you build the fleet.
+
+```python
+import os
+from datetime import UTC, datetime
+
+import runner_pause_lease
+
+fleet = runner_pause_lease.Fleet(
+    repo="OWNER/NAME",
+    host_label_prefix="host:",
+    admin_token=os.environ["RUNNER_ADMIN_TOKEN"],
+)
+
+
+def pause_host(host, fleet_lock):
+    with fleet_lock:
+        return runner_pause_lease.command_pause(fleet, [host], datetime.now(UTC))
+```
+
+- **`Fleet`** takes a repository, a host label prefix, and optional kept
+  prefixes. The repository and each prefix must be nonempty. Its
+  `admin_token` applies only to runner calls. Pass `None` to use ambient
+  `gh` authentication, such as an interactive login. Issue calls always
+  use ambient `gh` authentication.
+- **`command_pause`, `command_resume`, `command_status` and
+  `command_reconcile`** take the fleet and a timezone-aware decision time.
+  Pass a nonempty list or tuple of host names to pause and resume. These
+  commands return failure counts on completion. `command_status` returns an
+  exit status, including `QUIET_STATUS` inside a live window.
+- **`tracked_leases`** returns the parsed leases from issues that still carry
+  **`LEASE_LABEL`**, including closed issues awaiting restoration, plus the
+  unreadable count. Use both values when checking for outstanding restore
+  work. **`lease_for`** returns only a host's parsed open lease, so an empty
+  result can still leave work to do. **`needs_restore`** says whether a
+  **`Lease`** is due to have its labels restored.
+- **`window_expiry`** computes when a pause requested now would end. Supply
+  timezone-aware instants. **`format_time`** writes a moment the way the
+  lease issues do.
+- **`Runner`** and **`routing_labels`** say which of a runner's labels a pause
+  of this fleet would take off.
+
+The modules behind these stay importable, but only the root's names are the
+interface.
+
 ### Commands
 
 - **`pause --host H...`** reconciles first, then pauses each host for four

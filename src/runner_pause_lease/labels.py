@@ -26,7 +26,7 @@ import os
 import subprocess
 import sys
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
@@ -44,14 +44,22 @@ class Fleet:
     selects on.
 
     `admin_token` is the credential for the runner endpoints, which need repo
-    Administration; None uses the ambient `gh` login. The lease issue always
-    uses the ambient login.
+    Administration. None uses ambient `gh` authentication. Lease issue calls
+    always use ambient authentication.
     """
 
     repo: str
     host_label_prefix: str
     keep_label_prefixes: tuple[str, ...] = ()
-    admin_token: str | None = None
+    admin_token: str | None = field(default=None, repr=False)
+
+    def __post_init__(self) -> None:
+        if not self.repo:
+            raise ValueError("repo must be nonempty")
+        if not self.host_label_prefix:
+            raise ValueError("host_label_prefix must be nonempty")
+        if "" in self.keep_label_prefixes:
+            raise ValueError("keep_label_prefixes must not contain an empty prefix")
 
     def host_label(self, host: str) -> str:
         return f"{self.host_label_prefix}{host}"

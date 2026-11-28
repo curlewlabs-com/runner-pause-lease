@@ -81,6 +81,9 @@ class TestArguments(unittest.TestCase):
             ["--repo", "o/r", "--host-label-prefix", "", "reconcile"]
         )
 
+    def test_an_empty_keep_prefix_is_a_usage_error(self) -> None:
+        self.assert_usage_error([*PREFIX, "--keep-label-prefix", "", "reconcile"])
+
     def assert_usage_error(self, argv: list[str]) -> None:
         env: dict[str, Any] = {}
         with (

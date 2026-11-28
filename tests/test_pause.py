@@ -9,10 +9,13 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
+from zoneinfo import ZoneInfo
 
+import runner_pause_lease as library
 from runner_pause_lease import pause
 from runner_pause_lease.labels import Fleet, Runner
 from runner_pause_lease.lease import LEASE_LABEL, Lease, lease_from_body
@@ -273,8 +276,8 @@ class FakeGitHub:
         return parsed
 
 
-class TestCommands(unittest.TestCase):
-    """The orderings the README promises, through the commands themselves."""
+class AgainstFakeGitHub(unittest.TestCase):
+    """Every gh call answered by a FakeGitHub holding three runners."""
 
     def setUp(self) -> None:
         self.github = FakeGitHub(
@@ -297,6 +300,10 @@ class TestCommands(unittest.TestCase):
 
     def labels(self, rid: int) -> list[str]:
         return self.github.runners[rid][1]
+
+
+class TestCommands(AgainstFakeGitHub):
+    """The orderings the README promises, through the commands themselves."""
 
     def test_the_lease_is_written_before_any_label_comes_off(self) -> None:
         self.assertEqual(pause.command_pause(FLEET, ["laptop"], NOW), 0)
@@ -531,6 +538,114 @@ class TestCommands(unittest.TestCase):
         self.github.issues[1]["body"] = "<!-- runner-quiet:{broken -->"
         self.assertEqual(pause.command_reconcile(FLEET, NOW), 1)
         self.assertEqual(pause.command_status(FLEET, "other", NOW), 1)
+
+
+class TestFromPython(AgainstFakeGitHub):
+    """A caller that binds the package to its fleet imports only the root.
+
+    Every name the README's "Or from Python" section offers is reached through
+    the package root here, so a name the root stops exporting fails this
+    rather than the caller's first run.
+    """
+
+    def test_a_pause_read_back_and_resumed_through_the_root(self) -> None:
+        fleet = library.Fleet(
+            repo="owner/name", host_label_prefix="host:", keep_label_prefixes=("vm:",)
+        )
+        # What a caller checks of its binding: which labels a pause takes off.
+        runner = library.Runner(2, "laptop-b", ("pool-b", "host:laptop", "vm:laptop-1"))
+        self.assertEqual(library.routing_labels(fleet, runner), ("pool-b",))
+
+        local = NOW.astimezone(timezone(timedelta(hours=13)))
+        self.assertNotEqual(local.date(), NOW.date())
+        self.assertEqual(library.command_pause(fleet, ["laptop"], local), 0)
+        self.assertEqual(
+            library.command_status(fleet, "laptop", NOW), library.QUIET_STATUS
+        )
+        self.assertIn(library.LEASE_LABEL, self.github.issues[1]["labels"])
+        leases, unreadable = library.tracked_leases(fleet)
+        lease = library.lease_for(fleet, "laptop")
+        self.assertIsInstance(lease, library.Lease)
+        assert lease is not None
+        self.assertEqual((leases, unreadable), ([lease], 0))
+        self.assertEqual(lease.expires_at, library.window_expiry(NOW, lease.opened_at))
+        self.assertEqual(library.format_time(lease.expires_at), "2026-08-26T03:30:00Z")
+        self.assertFalse(library.needs_restore(lease, NOW))
+
+        # Closing the issue ends the window, but the capture still owns the
+        # restore until reconciliation removes its label.
+        self.github.issues[1]["state"] = "closed"
+        self.assertIsNone(library.lease_for(fleet, "laptop"))
+        self.assertEqual(
+            library.tracked_leases(fleet), ([replace(lease, closed=True)], 0)
+        )
+
+        self.assertEqual(library.command_resume(fleet, ["laptop"], NOW), 0)
+        self.assertEqual(self.labels(2), ["host:laptop", "vm:laptop-1", "pool-b"])
+        self.assertEqual(library.command_reconcile(fleet, NOW), 0)
+        self.assertEqual(library.command_status(fleet, "laptop", NOW), 0)
+
+    def test_a_clock_change_does_not_extend_the_pause(self) -> None:
+        # Adding the window to local wall time would include the repeated hour.
+        local = datetime(2026, 11, 1, 0, 30, tzinfo=ZoneInfo("America/Los_Angeles"))
+        expected = datetime(2026, 11, 1, 11, 30, tzinfo=UTC)
+        self.assertEqual(library.window_expiry(local, local), expected)
+        self.assertEqual(library.command_pause(FLEET, ["laptop"], local), 0)
+        self.assertEqual(self.github.lease(1).expires_at, expected)
+
+    def test_a_lease_expires_during_the_repeated_hour(self) -> None:
+        # The second 01:15 comes after the first 01:45 in elapsed time.
+        local_zone = ZoneInfo("America/Los_Angeles")
+        opened_at = datetime(2026, 11, 1, 0, 30, tzinfo=local_zone)
+        expires_at = opened_at.replace(hour=1, minute=45)
+        now = opened_at.replace(hour=1, minute=15, fold=1)
+        lease = library.Lease("laptop", opened_at, expires_at, (), True)
+
+        self.assertTrue(library.needs_restore(lease, now))
+
+
+class TestPythonValidation(unittest.TestCase):
+    def test_fleet_rejects_an_empty_repository_or_prefix(self) -> None:
+        # Every label matches an empty prefix, which could confirm an
+        # ineffective pause with the runner still routing.
+        with self.assertRaises(ValueError):
+            library.Fleet(repo="", host_label_prefix="host:")
+        with self.assertRaises(ValueError):
+            library.Fleet(repo="owner/name", host_label_prefix="")
+        with self.assertRaises(ValueError):
+            library.Fleet(
+                repo="owner/name", host_label_prefix="host:", keep_label_prefixes=("",)
+            )
+
+    def test_fleet_repr_keeps_the_admin_token_out_of_logs(self) -> None:
+        fleet = library.Fleet(
+            repo="owner/name", host_label_prefix="host:", admin_token="sample-secret"
+        )
+        self.assertNotIn("sample-secret", repr(fleet))
+
+    def test_pause_and_resume_reject_invalid_hosts_before_calling_github(self) -> None:
+        # A string can select individual letters or another host by substring.
+        # An empty sequence would reconcile other hosts without touching a target.
+        with mock.patch("subprocess.run", side_effect=AssertionError("called GitHub")):
+            for command in (library.command_pause, library.command_resume):
+                with self.subTest(command=command.__name__):
+                    with self.assertRaises(TypeError):
+                        command(FLEET, "build-1", NOW)
+                    with self.assertRaises(ValueError):
+                        command(FLEET, [], NOW)
+
+    def test_commands_reject_naive_time_before_calling_github(self) -> None:
+        # A naive time cannot be compared with the UTC expiry read from a lease.
+        naive = NOW.replace(tzinfo=None)
+        with mock.patch("subprocess.run", side_effect=AssertionError("called GitHub")):
+            with self.assertRaises(ValueError):
+                library.command_pause(FLEET, ["laptop"], naive)
+            with self.assertRaises(ValueError):
+                library.command_resume(FLEET, ["laptop"], naive)
+            with self.assertRaises(ValueError):
+                library.command_reconcile(FLEET, naive)
+            with self.assertRaises(ValueError):
+                library.command_status(FLEET, "laptop", naive)
 
 
 if __name__ == "__main__":

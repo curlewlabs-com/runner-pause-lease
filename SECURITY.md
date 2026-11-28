@@ -13,9 +13,10 @@ Do not open a public issue for security vulnerabilities.
 The tool changes runner labels and lease issues in the one repository it is
 given, through `gh`. The security surface is:
 
-- **The credentials it is handed.** `RUNNER_ADMIN_TOKEN` reaches only the
-  runner label calls, and the ambient `gh` login reaches only the issue calls.
-  It never prints either.
+- **The credentials it is handed.** An explicit runner admin token reaches
+  only the runner calls. Issue calls always use ambient `gh` authentication,
+  which also handles runner calls when no separate token is supplied. The
+  tool never prints either credential.
 - **The `gh` it runs.** This is the first `gh` on `PATH`, trusted the way
   `python3` is. Arguments are passed as a list, never through a shell.
 - **The lease issues it reads.** Every issue carrying the `ci-quiet` label is
