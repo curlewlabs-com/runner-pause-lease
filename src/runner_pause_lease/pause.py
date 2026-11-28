@@ -215,6 +215,9 @@ def tracked_leases(fleet: Fleet) -> tuple[list[Lease], int]:
 
     To use this result for a routing change, hold the repository's shared
     pause, resume, and reconcile lock from the read through the label update.
+    Defer the update if discovery fails, the unreadable count is nonzero, or a
+    tracked lease names the host. An expired or closed lease still owns routing
+    until restoration succeeds.
     """
     pages = json.loads(
         issue_api(
@@ -619,6 +622,11 @@ def resume_lease(fleet: Fleet, lease: Lease) -> int:
 
 
 def command_status(fleet: Fleet, host: str, now: datetime) -> int:
+    """Report the host's live window status.
+
+    An expired or closed lease can still own routing when this returns zero.
+    Follow `tracked_leases`'s lock and admission rules for label updates.
+    """
     now = _in_utc(now)
     leases, unreadable = tracked_leases(fleet)
     lease = live_window(leases, host, now)
