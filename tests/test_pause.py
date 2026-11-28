@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import json
 import unittest
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
 from typing import Any
 from unittest import mock
+from zoneinfo import ZoneInfo
 
 import runner_pause_lease as library
 from runner_pause_lease import pause
@@ -554,7 +556,9 @@ class TestFromPython(AgainstFakeGitHub):
         runner = library.Runner(2, "laptop-b", ("pool-b", "host:laptop", "vm:laptop-1"))
         self.assertEqual(library.routing_labels(fleet, runner), ("pool-b",))
 
-        self.assertEqual(library.command_pause(fleet, ["laptop"], NOW), 0)
+        local = NOW.astimezone(timezone(timedelta(hours=13)))
+        self.assertNotEqual(local.date(), NOW.date())
+        self.assertEqual(library.command_pause(fleet, ["laptop"], local), 0)
         self.assertEqual(
             library.command_status(fleet, "laptop", NOW), library.QUIET_STATUS
         )
@@ -568,10 +572,58 @@ class TestFromPython(AgainstFakeGitHub):
         self.assertEqual(library.format_time(lease.expires_at), "2026-08-26T03:30:00Z")
         self.assertFalse(library.needs_restore(lease, NOW))
 
+        # Closing the issue ends the window, but the capture still owns the
+        # restore until reconciliation removes its label.
+        self.github.issues[1]["state"] = "closed"
+        self.assertIsNone(library.lease_for(fleet, "laptop"))
+        self.assertEqual(
+            library.tracked_leases(fleet), ([replace(lease, closed=True)], 0)
+        )
+
         self.assertEqual(library.command_resume(fleet, ["laptop"], NOW), 0)
         self.assertEqual(self.labels(2), ["host:laptop", "vm:laptop-1", "pool-b"])
         self.assertEqual(library.command_reconcile(fleet, NOW), 0)
         self.assertEqual(library.command_status(fleet, "laptop", NOW), 0)
+
+    def test_a_clock_change_does_not_extend_the_pause(self) -> None:
+        # Adding the window to local wall time would include the repeated hour.
+        local = datetime(2026, 11, 1, 0, 30, tzinfo=ZoneInfo("America/Los_Angeles"))
+        expected = datetime(2026, 11, 1, 11, 30, tzinfo=UTC)
+        self.assertEqual(library.command_pause(FLEET, ["laptop"], local), 0)
+        self.assertEqual(self.github.lease(1).expires_at, expected)
+
+
+class TestPythonValidation(unittest.TestCase):
+    def test_fleet_rejects_an_empty_repository_or_host_prefix(self) -> None:
+        # Every label matches an empty prefix, which could confirm an
+        # ineffective pause with the runner still routing.
+        with self.assertRaises(ValueError):
+            library.Fleet(repo="", host_label_prefix="host:")
+        with self.assertRaises(ValueError):
+            library.Fleet(repo="owner/name", host_label_prefix="")
+
+    def test_pause_and_resume_reject_strings_before_calling_github(self) -> None:
+        # A string can select individual letters or another host by substring.
+        with mock.patch("subprocess.run", side_effect=AssertionError("called GitHub")):
+            for command in (library.command_pause, library.command_resume):
+                with (
+                    self.subTest(command=command.__name__),
+                    self.assertRaises(TypeError),
+                ):
+                    command(FLEET, "build-1", NOW)
+
+    def test_commands_reject_naive_time_before_calling_github(self) -> None:
+        # A naive time cannot be compared with the UTC expiry read from a lease.
+        naive = NOW.replace(tzinfo=None)
+        with mock.patch("subprocess.run", side_effect=AssertionError("called GitHub")):
+            with self.assertRaises(ValueError):
+                library.command_pause(FLEET, ["laptop"], naive)
+            with self.assertRaises(ValueError):
+                library.command_resume(FLEET, ["laptop"], naive)
+            with self.assertRaises(ValueError):
+                library.command_reconcile(FLEET, naive)
+            with self.assertRaises(ValueError):
+                library.command_status(FLEET, "laptop", naive)
 
 
 if __name__ == "__main__":

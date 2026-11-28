@@ -20,7 +20,7 @@ A SECOND PAUSE EXTENDS; IT NEVER RE-CAPTURES. On a host whose labels are
 already off, a capture would record the stripped set, an empty one, and
 overwrite the good one, so the eventual restore would put nothing back.
 
-Each command reads the clock once and is handed that instant, so a command
+The caller reads the clock once and hands each command that instant, so it
 cannot decide a window was live when it opened it and expired when it wrote
 it, and tests need no clock.
 """
@@ -32,7 +32,7 @@ import subprocess
 import sys
 from collections.abc import Collection, Sequence
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from .decoded import as_dict, as_list
@@ -67,6 +67,19 @@ CAP = timedelta(hours=12)
 # `status` exits with this while the host is inside a live window, so a caller
 # can tell "paused" from "could not tell" (1).
 QUIET_STATUS = 3
+
+
+def _decision_time(now: datetime) -> datetime:
+    if now.utcoffset() is None:
+        raise ValueError("now must be timezone-aware")
+    # The lease window measures elapsed time across local clock changes.
+    return now.astimezone(UTC)
+
+
+def _require_host_sequence(hosts: Sequence[str]) -> None:
+    if isinstance(hosts, str):
+        # Membership in a string can match another host by substring.
+        raise TypeError("hosts must be a sequence of host names, such as a list")
 
 
 def window_expiry(
@@ -234,8 +247,8 @@ def tracked_leases(fleet: Fleet) -> tuple[list[Lease], int]:
 def lease_for(fleet: Fleet, host: str) -> Lease | None:
     """This host's open lease, if it has one.
 
-    Callers reconcile first, so a closed lease still awaiting its restore has
-    been restored by the time this runs.
+    A closed lease can still owe a restore. For routing decisions use
+    `tracked_leases`, including its unreadable count.
     """
     for lease in tracked_leases(fleet)[0]:
         if lease.host == host and not lease.closed:
@@ -480,11 +493,14 @@ def command_reconcile(fleet: Fleet, now: datetime) -> int:
     a failure in its own right: it may name a host stripped with nothing able
     to restore it, and the only useful response is a non-zero exit.
     """
+    now = _decision_time(now)
     leases, unreadable = tracked_leases(fleet)
     return unreadable + reconcile_leases(fleet, leases, now)
 
 
 def command_pause(fleet: Fleet, hosts: Sequence[str], now: datetime) -> int:
+    _require_host_sequence(hosts)
+    now = _decision_time(now)
     failures = command_reconcile(fleet, now)
     leases, unreadable = tracked_leases(fleet)
     for host in dict.fromkeys(hosts):
@@ -562,6 +578,8 @@ def command_resume(fleet: Fleet, hosts: Sequence[str], now: datetime) -> int:
     host whose restore just failed cannot fall through into being stripped
     again by active enforcement.
     """
+    _require_host_sequence(hosts)
+    now = _decision_time(now)
     leases, unreadable = tracked_leases(fleet)
     targets, remaining = partition_resume_targets(leases, hosts)
     failures = unreadable
@@ -594,6 +612,7 @@ def resume_lease(fleet: Fleet, lease: Lease) -> int:
 
 
 def command_status(fleet: Fleet, host: str, now: datetime) -> int:
+    now = _decision_time(now)
     leases, unreadable = tracked_leases(fleet)
     lease = live_window(leases, host, now)
     if lease is not None:

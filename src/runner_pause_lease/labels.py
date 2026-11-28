@@ -53,6 +53,12 @@ class Fleet:
     keep_label_prefixes: tuple[str, ...] = ()
     admin_token: str | None = None
 
+    def __post_init__(self) -> None:
+        if not self.repo:
+            raise ValueError("repo must be nonempty")
+        if not self.host_label_prefix:
+            raise ValueError("host_label_prefix must be nonempty")
+
     def host_label(self, host: str) -> str:
         return f"{self.host_label_prefix}{host}"
 

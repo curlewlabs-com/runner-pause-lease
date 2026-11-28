@@ -132,8 +132,12 @@ runner-pause-lease --repo OWNER/NAME --host-label-prefix host: reconcile
 
 ### Or from Python
 
-The package root is the library behind the command, for a caller that binds
-it to its own fleet or wraps each command in a lock of its own:
+Import the library from the package root to supply your own fleet binding.
+Use the same repository-wide lock for pauses, resumes, and reconciles,
+including scheduled runs and any CLI invocations that act on the repository.
+An overlapping restore can retire a lease while a pause still needs its
+record to restore labels. Pass your shared lock to the code that runs each
+command.
 
 ```python
 from datetime import UTC, datetime
@@ -141,24 +145,30 @@ from datetime import UTC, datetime
 import runner_pause_lease
 
 fleet = runner_pause_lease.Fleet(repo="OWNER/NAME", host_label_prefix="host:")
-failures = runner_pause_lease.command_pause(fleet, ["build-1"], datetime.now(UTC))
+
+
+def pause_host(host, fleet_lock):
+    with fleet_lock:
+        return runner_pause_lease.command_pause(fleet, [host], datetime.now(UTC))
 ```
 
-- **`Fleet`** is what the options above set: the repository, the host label
-  prefix, the kept prefixes, and the token for the runner calls (`None` uses
-  the `gh` login).
+- **`Fleet`** takes a nonempty repository and host label prefix, optional
+  kept prefixes, and the token for the runner calls (`None` uses the `gh`
+  login).
 - **`command_pause`, `command_resume`, `command_status` and
-  `command_reconcile`** are the commands. Each takes the fleet and the moment
-  to decide at, so one run reads the clock once. They return how many things
-  failed, except `command_status`, which returns its exit status:
-  `QUIET_STATUS` inside a live window.
-- **`tracked_leases`** reads every lease issue and counts the ones that will
-  not parse, **`lease_for`** finds a host's open lease, and **`needs_restore`**
-  says whether a lease's labels are due back. A **`Lease`** is the record a
-  lease issue holds.
-- **`window_expiry`** is when a pause requested now would end, and
-  **`format_time`** writes a moment the way the lease issues do.
-- **`LEASE_LABEL`** is the label every lease issue carries.
+  `command_reconcile`** take the fleet and a timezone-aware decision time.
+  Pass a list or tuple of host names to pause and resume, even for a single
+  host. These commands return failure counts on completion. `command_status`
+  returns an exit status, including `QUIET_STATUS` inside a live window.
+- **`tracked_leases`** returns the parsed leases from issues that still carry
+  **`LEASE_LABEL`**, including closed issues awaiting restoration, plus the
+  unreadable count. Use both values when checking for outstanding restore
+  work. **`lease_for`** returns only a host's parsed open lease, so an empty
+  result can still leave work to do. **`needs_restore`** says whether a
+  **`Lease`** is due to have its labels restored.
+- **`window_expiry`** computes when a pause requested now would end. Pass UTC
+  times to measure elapsed time across clock changes. **`format_time`** writes
+  a moment the way the lease issues do.
 - **`Runner`** and **`routing_labels`** say which of a runner's labels a pause
   of this fleet would take off.
 
