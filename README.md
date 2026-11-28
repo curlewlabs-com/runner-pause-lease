@@ -38,9 +38,10 @@ that fails leaves the lease in place and makes the run fail.
 
 ### Name your hosts with a label
 
-The tool finds a host's runners by one label of the form `<prefix><host>`, for
-example `host:build-1` on every runner of `build-1`. That label is never
-removed, so a paused host can still be found. Add it when you register each
+Give each runner one stable host identity label of the form `<prefix><host>`.
+Use a distinct host name for each host and the same label on all its runners,
+for example `host:build-1` on every runner of `build-1`. The tool preserves
+that label so a paused host can still be found. Add it when registering each
 runner (`./config.sh --labels host:build-1,...`) or in the repository's runner
 settings.
 
@@ -54,6 +55,11 @@ settings.
   token, or a GitHub App token, scoped to that one permission on that one
   repository. Outside Actions, leave it unset and the `gh` login is used for
   everything.
+
+### Create the lease label
+
+Create the `ci-quiet` issue label in the repository before the first pause.
+The workflow example creates the label before running the command.
 
 ### Run it from a workflow
 
@@ -133,15 +139,24 @@ runner-pause-lease --repo OWNER/NAME --host-label-prefix host: reconcile
 ### Or from Python
 
 Import the library from the package root to supply your own fleet binding.
+Use the same host and kept label prefixes across Python calls, CLI invocations,
+and scheduled reconciles in a repository. Before changing the prefixes, hold
+the repository lock and require a successful `tracked_leases` read with no
+tracked leases and no unreadable issues.
+
 Use the same repository-wide lock for pauses, resumes, and reconciles,
 including scheduled runs and any CLI invocations that act on the repository.
 An overlapping restore can retire a lease while a pause still needs its
 record to restore labels. For a lease check that governs a routing change,
-hold that same lock from the lease read through the label update. A pause
-between the check and the update could leave a paused runner routing again.
+hold that same lock from `tracked_leases` through the label update. Use the host
+from the runner's [single identity label](#name-your-hosts-with-a-label).
+Defer the update if the identity is missing or ambiguous, the read fails, any
+issue is unreadable, or a tracked lease names that host. A lease still owns
+routing while discovery tracks its issue, even after runner labels are restored.
 
-In scheduled automation, [set both credentials](#give-it-two-credentials)
-and pass the runner admin token explicitly when you build the fleet.
+Before running Python code, [create the lease label](#create-the-lease-label).
+In scheduled automation, [set both credentials](#give-it-two-credentials) and
+pass the runner admin token explicitly when you build the fleet.
 
 ```python
 import os
@@ -173,13 +188,14 @@ def pause_host(host, fleet_lock):
   exit status, including `QUIET_STATUS` inside a live window.
 - **`tracked_leases`** returns the parsed leases from issues that still carry
   **`LEASE_LABEL`**, including closed issues awaiting restoration, plus the
-  unreadable count. Use both values when checking for outstanding restore
-  work. **`lease_for`** returns only a host's parsed open lease, so an empty
-  result can still leave work to do. **`needs_restore`** says whether a
-  **`Lease`** is due to have its labels restored.
+  unreadable count. **`lease_for`** returns only a host's parsed open lease,
+  so an empty result can still leave work to do. **`needs_restore`** says
+  whether a **`Lease`** is due to have its labels restored. Both live pauses
+  and leases due for restoration block independent label updates.
 - **`window_expiry`** computes when a pause requested now would end. Supply
-  timezone-aware instants. **`format_time`** writes a moment the way the
-  lease issues do.
+  timezone-aware instants. **`format_time`** writes a moment in the lease
+  issue's UTC format. Use timezone-aware instants for portable output. Naive
+  input is interpreted in the process timezone.
 - **`Runner`** and **`routing_labels`** say which of a runner's labels a pause
   of this fleet would take off.
 
@@ -194,7 +210,9 @@ interface.
   window ends, whether by expiry or by the cap, restores the host and opens a
   new window. It refuses a host whose earlier lease still owes its restore,
   and refuses every host while any lease issue will not parse, since that
-  lease could be the host's; either way it changes nothing.
+  lease could be the host's. A refusal leaves the requested window unopened
+  or unextended. The initial reconcile can still restore labels or finish
+  an earlier strip.
 - **`resume --host H...`** closes the named hosts' lease issues, restores
   them, then reconciles the rest. A restore that fails is retried by the next
   reconcile, because a closed issue that keeps its label is a resume request.
