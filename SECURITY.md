@@ -19,7 +19,7 @@ given, through `gh`. The security surface is:
   tool never prints either credential.
 - **The `gh` it runs.** This is the first `gh` on `PATH`, trusted the way
   `python3` is. Arguments are passed as a list, never through a shell.
-- **The lease issues it reads.** Every issue carrying the `ci-quiet` label is
+- **The lease issues it reads.** Every issue carrying the `runner-pause` label is
   read as a lease, and its marker decides which labels a restore puts back on
   which runners, using the Administration credential. Only people who can label
   issues can make an issue a lease, and only people with write access can edit

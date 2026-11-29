@@ -63,9 +63,10 @@ class TestLeaseRoundTrip(unittest.TestCase):
 
     def test_the_stored_format_is_read_as_written(self) -> None:
         # A literal marker, not one this code produced: leases outlive a
-        # release, so an upgrade must read what the previous version wrote.
+        # release, so a change to the stored format has to fail here and be
+        # made on purpose.
         marker = (
-            '<!-- runner-quiet:{"host":"host-a","opened_at":"2026-08-25T23:30:00Z",'
+            '<!-- runner-pause-lease:{"host":"host-a","opened_at":"2026-08-25T23:30:00Z",'
             '"expires_at":"2026-08-26T03:30:00Z","strip_confirmed":true,'
             '"runners":[{"id":7,"name":"host-a-1","custom":["pool-a","self-hosted"]}]}'
             " -->"

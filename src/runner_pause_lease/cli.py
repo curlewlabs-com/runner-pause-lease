@@ -10,7 +10,7 @@ from datetime import UTC, datetime
 
 from .labels import Fleet
 from .pause import (
-    QUIET_STATUS,
+    PAUSED_STATUS,
     command_pause,
     command_reconcile,
     command_resume,
@@ -61,7 +61,7 @@ def build_parser() -> argparse.ArgumentParser:
     resume.set_defaults(handler=_resume)
 
     status = subparsers.add_parser(
-        "status", help=f"exit {QUIET_STATUS} if a host is inside a live window"
+        "status", help=f"exit {PAUSED_STATUS} if a host is inside a live window"
     )
     status.add_argument("--host", required=True)
     status.set_defaults(handler=_status)
