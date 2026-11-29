@@ -18,7 +18,7 @@ if sys.version_info < (3, 12):  # noqa: UP036 - the point is to run on older one
 from .labels import Fleet, Runner, routing_labels
 from .lease import LEASE_LABEL, Lease, format_time
 from .pause import (
-    QUIET_STATUS,
+    PAUSED_STATUS,
     command_pause,
     command_reconcile,
     command_resume,
@@ -31,7 +31,7 @@ from .pause import (
 
 __all__ = [
     "LEASE_LABEL",
-    "QUIET_STATUS",
+    "PAUSED_STATUS",
     "Fleet",
     "Lease",
     "Runner",

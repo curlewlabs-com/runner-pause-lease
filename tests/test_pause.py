@@ -455,7 +455,7 @@ class TestCommands(AgainstFakeGitHub):
         # The broken lease could be this host's, already stripped; a capture
         # now would record nothing to put back.
         pause.command_pause(FLEET, ["laptop"], NOW)
-        self.github.issues[1]["body"] = "<!-- runner-quiet:{broken -->"
+        self.github.issues[1]["body"] = "<!-- runner-pause-lease:{broken -->"
         self.assertEqual(pause.command_pause(FLEET, ["laptop"], NOW), 2)
         self.assertEqual(len(self.github.issues), 1)
 
@@ -529,13 +529,15 @@ class TestCommands(AgainstFakeGitHub):
     def test_status_reports_a_live_window_with_its_own_exit_code(self) -> None:
         self.assertEqual(pause.command_status(FLEET, "laptop", NOW), 0)
         pause.command_pause(FLEET, ["laptop"], NOW)
-        self.assertEqual(pause.command_status(FLEET, "laptop", NOW), pause.QUIET_STATUS)
+        self.assertEqual(
+            pause.command_status(FLEET, "laptop", NOW), pause.PAUSED_STATUS
+        )
         self.assertEqual(pause.command_status(FLEET, "other", NOW), 0)
 
     def test_an_unreadable_lease_fails_the_reconcile(self) -> None:
         # It may name a host stripped with nothing able to restore it.
         pause.command_pause(FLEET, ["laptop"], NOW)
-        self.github.issues[1]["body"] = "<!-- runner-quiet:{broken -->"
+        self.github.issues[1]["body"] = "<!-- runner-pause-lease:{broken -->"
         self.assertEqual(pause.command_reconcile(FLEET, NOW), 1)
         self.assertEqual(pause.command_status(FLEET, "other", NOW), 1)
 
@@ -560,7 +562,7 @@ class TestFromPython(AgainstFakeGitHub):
         self.assertNotEqual(local.date(), NOW.date())
         self.assertEqual(library.command_pause(fleet, ["laptop"], local), 0)
         self.assertEqual(
-            library.command_status(fleet, "laptop", NOW), library.QUIET_STATUS
+            library.command_status(fleet, "laptop", NOW), library.PAUSED_STATUS
         )
         self.assertIn(library.LEASE_LABEL, self.github.issues[1]["labels"])
         leases, unreadable = library.tracked_leases(fleet)

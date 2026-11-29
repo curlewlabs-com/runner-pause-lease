@@ -20,7 +20,7 @@ from .labels import Runner
 
 # Only a successful restore removes it, so it marks an active pause, a strip
 # still converging, and a closed issue the reconciler has yet to restore.
-LEASE_LABEL = "ci-quiet"
+LEASE_LABEL = "runner-pause"
 
 
 def lease_title(host: str) -> str:
@@ -29,7 +29,7 @@ def lease_title(host: str) -> str:
     The host a lease covers is read from the body marker, so a retitled issue
     costs legibility and no correctness.
     """
-    return f"CI quiet: {host}"
+    return f"Runner pause: {host}"
 
 
 # `state=all` is required: a reader that asks only for open issues concludes
@@ -38,7 +38,7 @@ def lease_title(host: str) -> str:
 # `tracked_leases` reads every page.
 LEASE_QUERY = f"labels={quote(LEASE_LABEL, safe='')}&state=all&per_page=100"
 
-MARKER_PREFIX = "<!-- runner-quiet:"
+MARKER_PREFIX = "<!-- runner-pause-lease:"
 MARKER_SUFFIX = " -->"
 
 

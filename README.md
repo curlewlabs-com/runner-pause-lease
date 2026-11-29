@@ -58,7 +58,7 @@ settings.
 
 ### Create the lease label
 
-Create the `ci-quiet` issue label in the repository before the first pause.
+Create the `runner-pause` issue label in the repository before the first pause.
 The workflow example creates the label before running the command.
 
 ### Run it from a workflow
@@ -106,7 +106,7 @@ jobs:
       - name: Ensure the lease label exists
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh label create ci-quiet --force --repo "$GITHUB_REPOSITORY" --color FBCA04 --description "A runner pause owns this host's routing"
+        run: gh label create runner-pause --force --repo "$GITHUB_REPOSITORY" --color FBCA04 --description "A runner pause owns this host's routing"
       - name: Install
         run: pipx install 'git+https://github.com/curlewlabs-com/runner-pause-lease@<tag>'
       - name: Pause, resume, or reconcile
@@ -189,7 +189,7 @@ def pause_host(host, fleet_lock):
   `command_reconcile`** take the fleet and a timezone-aware decision time.
   Pass a nonempty list or tuple of host names to pause and resume. These
   commands return failure counts on completion. `command_status` returns an
-  exit status, including `QUIET_STATUS` inside a live window.
+  exit status, including `PAUSED_STATUS` inside a live window.
 - **`tracked_leases`** returns the parsed leases from issues that still carry
   **`LEASE_LABEL`**, including closed issues awaiting restoration, plus the
   unreadable count. **`lease_for`** returns only a host's parsed open lease,
@@ -239,7 +239,7 @@ restores the host.
 | `RUNNER_ADMIN_TOKEN` (environment) | the `gh` login       | The credential for the runner label calls; see above.                                                                                                                                                                                                                                                                                 |
 
 The window (four hours), the cap (twelve hours) and the lease label
-(`ci-quiet`) are fixed.
+(`runner-pause`) are fixed.
 
 ## How it works
 
@@ -269,7 +269,7 @@ stripped set, which is empty, and the restore would put nothing back. It
 extends the existing lease instead.
 
 **The label is the state, not the issue's open or closed flag.** The
-`ci-quiet` label on the issue means the lease still owns the host's routing,
+`runner-pause` label on the issue means the lease still owns the host's routing,
 and only a successful restore removes it. A closed issue that still carries the
 label is a resume the reconciler has not carried out yet. A reader keyed on
 open issues would treat closing the issue as the end of the pause, and the host
@@ -300,7 +300,7 @@ runner instead.
   Nothing can know what to put back, so `reconcile` and `status` report it and
   exit non-zero, rather than skipping it, and `pause` refuses until it is
   repaired: put the host's labels back by hand, then fix the marker or take the
-  `ci-quiet` label off the issue.
+  `runner-pause` label off the issue.
 - **It does not serialize itself.** Run every invocation under one concurrency
   group, as in the workflow above, or hold your own lock around it.
 

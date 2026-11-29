@@ -58,7 +58,7 @@ from .lease import (
     marker_is_safe,
 )
 
-# How much quiet one pause buys, and the bound no amount of re-pausing passes.
+# How long one pause lasts, and the bound no amount of re-pausing passes.
 # Forgetting to resume costs one window of one host's capacity; the cap stops a
 # lease nobody revisits from running overnight.
 WINDOW = timedelta(hours=4)
@@ -66,7 +66,7 @@ CAP = timedelta(hours=12)
 
 # `status` exits with this while the host is inside a live window, so a caller
 # can tell "paused" from "could not tell" (1).
-QUIET_STATUS = 3
+PAUSED_STATUS = 3
 
 
 def _in_utc(moment: datetime) -> datetime:
@@ -413,7 +413,7 @@ def reconcile_active_strip(fleet: Fleet, lease: Lease) -> int:
     ]
     if missing:
         print(
-            f"{lease.host}: cannot confirm quiet while captured runner(s) are "
+            f"{lease.host}: cannot confirm the strip while captured runner(s) are "
             "registered without the host label: "
             + ",".join(runner.name for runner in missing),
             file=sys.stderr,
@@ -431,7 +431,7 @@ def reconcile_active_strip(fleet: Fleet, lease: Lease) -> int:
         return len(missing)
 
     write_lease_marker(fleet, replace(lease, strip_confirmed=True))
-    print(f"{lease.host}: quiet confirmed")
+    print(f"{lease.host}: strip confirmed")
     return 0
 
 
@@ -475,10 +475,10 @@ def reconcile_lease(fleet: Fleet, lease: Lease, now: datetime) -> int:
         return 0
     if lease.closed:
         print(f"{lease.host}: lease closed early")
-        note = "Quiet window ended early; CI routing restored."
+        note = "Pause ended early; CI routing restored."
     else:
         print(f"{lease.host}: window expired {format_time(lease.expires_at)}")
-        note = "Quiet window expired; CI routing restored automatically."
+        note = "Pause expired; CI routing restored automatically."
     return restore_and_close(fleet, lease, note)
 
 
@@ -557,7 +557,7 @@ def pause_host(
         # expiry, and an unexpired expiry lies before it.
         expires_at = window_expiry(now, existing.opened_at)
         write_lease_marker(fleet, replace(existing, expires_at=expires_at))
-        print(f"{host}: quiet extended to {format_time(expires_at)}")
+        print(f"{host}: pause extended to {format_time(expires_at)}")
         return 0
 
     runners = select_runners_from(fleet, fetch_runner_payloads(fleet), host)
@@ -579,7 +579,7 @@ def pause_host(
     failures = strip_routing(fleet, lease.runners)
     if failures == 0:
         failures += reconcile_active_strip(fleet, replace(lease, issue=number))
-    print(f"{host}: quiet until {format_time(lease.expires_at)}")
+    print(f"{host}: paused until {format_time(lease.expires_at)}")
     return failures
 
 
@@ -597,7 +597,7 @@ def command_resume(fleet: Fleet, hosts: Sequence[str], now: datetime) -> int:
     failures = unreadable
     for host in dict.fromkeys(hosts):
         if not any(lease.host == host for lease in targets):
-            print(f"{host}: no open quiet window; nothing to resume")
+            print(f"{host}: no open pause; nothing to resume")
     for lease in targets:
         try:
             failures += resume_lease(fleet, lease)
@@ -620,7 +620,7 @@ def resume_lease(fleet: Fleet, lease: Lease) -> int:
             method="PATCH",
         )
         lease = replace(lease, closed=True)
-    return restore_and_close(fleet, lease, "Quiet window ended; CI routing restored.")
+    return restore_and_close(fleet, lease, "Pause ended; CI routing restored.")
 
 
 def command_status(fleet: Fleet, host: str, now: datetime) -> int:
@@ -634,15 +634,15 @@ def command_status(fleet: Fleet, host: str, now: datetime) -> int:
     lease = live_window(leases, host, now)
     if lease is not None:
         print(
-            f"{host}: quiet until {format_time(lease.expires_at)} (issue #{lease.issue})"
+            f"{host}: paused until {format_time(lease.expires_at)} (issue #{lease.issue})"
         )
-        return QUIET_STATUS
+        return PAUSED_STATUS
     if unreadable:
         print(
             f"{host}: {unreadable} lease issue(s) will not parse, so whether {host} "
-            "is quiet cannot be told",
+            "is paused cannot be told",
             file=sys.stderr,
         )
         return 1
-    print(f"{host}: no live quiet window")
+    print(f"{host}: no live pause")
     return 0
