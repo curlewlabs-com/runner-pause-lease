@@ -28,13 +28,13 @@ it, and tests need no clock.
 from __future__ import annotations
 
 import json
-import subprocess
 import sys
 from collections.abc import Collection, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
+from ._gh import GhTimeout, run_gh_api
 from .decoded import as_dict, as_list
 from .labels import (
     Fleet,
@@ -191,9 +191,13 @@ def issue_api(
     `absent_ok` makes a 404 a success for a DELETE: the issue listing lags a
     label removal by seconds, so a lease restored moments ago can still be
     listed with its label, and removing the label again must read as done.
+
+    Only an explicit `method="GET"` is bounded as a read (`_gh`). No method is
+    not a read: gh sends a call that carries `-f` fields as a POST.
     """
-    command = ["gh", "api", *(["-X", method] if method else []), *arguments]
-    completed = subprocess.run(command, capture_output=True, text=True, check=False)
+    completed = run_gh_api(
+        [*(["-X", method] if method else []), *arguments], read=method == "GET"
+    )
     if completed.returncode != 0:
         if absent_ok and method == "DELETE" and "HTTP 404" in completed.stderr:
             return ""
@@ -339,7 +343,7 @@ def write_lease_marker(fleet: Fleet, lease: Lease) -> None:
     if not marker_is_safe(marker):
         raise RuntimeError(f"lease marker is not round-trippable: {marker!r}")
     current = json.loads(
-        issue_api([f"repos/{fleet.repo}/issues/{lease.issue}", "--jq", "."])
+        issue_api([f"repos/{fleet.repo}/issues/{lease.issue}", "--jq", "."], "GET")
     )
     current_fields = as_dict(current)
     body = current_fields.get("body") if current_fields is not None else None
@@ -485,11 +489,18 @@ def reconcile_lease(fleet: Fleet, lease: Lease, now: datetime) -> int:
 def reconcile_leases(fleet: Fleet, leases: Sequence[Lease], now: datetime) -> int:
     """Each lease in turn. A lease whose calls fail is reported and counted,
     and the rest still run: one stuck issue must not hold every other host's
-    restore back, run after run."""
+    restore back, run after run.
+
+    A stalled read (GhTimeout) is the exception and ends the command at once.
+    GitHub not answering one lease's read will not answer the next one's
+    either, and each stall spends a whole READ_TIMEOUT_SECONDS of a caller that
+    may hold a lock across the command with a deadline of its own."""
     failures = 0
     for lease in leases:
         try:
             failures += reconcile_lease(fleet, lease, now)
+        except GhTimeout:
+            raise
         except LEASE_FAILURES as error:
             print(
                 f"FAILED {lease.host} (issue #{lease.issue}): {error}", file=sys.stderr
@@ -601,6 +612,9 @@ def command_resume(fleet: Fleet, hosts: Sequence[str], now: datetime) -> int:
     for lease in targets:
         try:
             failures += resume_lease(fleet, lease)
+        except GhTimeout:
+            # As in reconcile_leases: a stall ends the command.
+            raise
         except LEASE_FAILURES as error:
             print(
                 f"FAILED {lease.host} (issue #{lease.issue}): {error}", file=sys.stderr

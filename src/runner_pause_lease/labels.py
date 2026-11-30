@@ -23,13 +23,13 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import quote
 
+from ._gh import run_gh_api
 from .decoded import as_dict, as_list
 
 
@@ -88,13 +88,19 @@ def gh_api(arguments: Sequence[str], token: str | None = None) -> str:
 
     `token`, when given, replaces the ambient `gh` credential for this call
     only, so the Administration credential never reaches the issue calls.
+    Unbounded, as a write must be (`_gh`); a read goes through gh_read.
     """
-    completed = subprocess.run(
-        ["gh", "api", *arguments],
-        capture_output=True,
-        text=True,
-        check=False,
-        env={**os.environ, "GH_TOKEN": token} if token else None,
+    return _checked(arguments, token, read=False)
+
+
+def gh_read(arguments: Sequence[str], token: str | None = None) -> str:
+    """gh_api for a GET, given up after `_gh.READ_TIMEOUT_SECONDS`."""
+    return _checked(arguments, token, read=True)
+
+
+def _checked(arguments: Sequence[str], token: str | None, *, read: bool) -> str:
+    completed = run_gh_api(
+        arguments, read=read, env={**os.environ, "GH_TOKEN": token} if token else None
     )
     if completed.returncode != 0:
         raise RuntimeError(f"gh api {' '.join(arguments)}: {completed.stderr.strip()}")
@@ -133,7 +139,7 @@ def fetch_runner_payloads(fleet: Fleet) -> list[Any]:
     one page.
     """
     document = json.loads(
-        gh_api(
+        gh_read(
             [
                 f"repos/{fleet.repo}/actions/runners?per_page=100",
                 "--paginate",
