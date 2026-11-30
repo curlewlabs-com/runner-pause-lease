@@ -284,6 +284,17 @@ taken to mean that every runner is gone, since closing the lease on it would
 discard the only record of what to restore. The restore is attempted for each
 runner instead.
 
+**GitHub reads are bounded; writes are not.** A read that has not answered
+within five minutes raises `GhTimeout`, a `RuntimeError` a caller can tell from
+a refusal, and it ends the command at once: unlike a refused call, it does not
+move on to the next lease, which would only stall again. The bound ends
+a stall, so a caller holding a lock across the command does not hold it
+forever. It is sized well above a healthy read, paginated ones included, but
+it covers the whole read, so one still receiving pages when it runs out is
+ended too. It is not a retry: nothing is re-sent, and retrying is the caller's. A write is never
+bounded or re-sent, because ending `gh` does not cancel a change GitHub has
+already received, and a write given up on could land after a later one.
+
 ## What it does not do
 
 - **It does not stop jobs that are already running.** The host goes quiet when
@@ -301,6 +312,11 @@ runner instead.
   exit non-zero, rather than skipping it, and `pause` refuses until it is
   repaired: put the host's labels back by hand, then fix the marker or take the
   `runner-pause` label off the issue.
+- **It does not budget a caller's deadline.** Only a read that stalls is ended
+  (`GhTimeout`). A read that answers slowly runs to its answer, so a command
+  whose reads each answer just inside the bound before a later one stalls can
+  outlast a deadline the caller holds a lock under. Size that deadline with
+  room, or bound the command yourself.
 - **It does not serialize itself.** Run every invocation under one concurrency
   group, as in the workflow above, or hold your own lock around it.
 

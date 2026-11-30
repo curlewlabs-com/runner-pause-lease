@@ -8,6 +8,7 @@ nothing here reads the wall clock.
 from __future__ import annotations
 
 import json
+import subprocess
 import unittest
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta, timezone
@@ -16,7 +17,7 @@ from unittest import mock
 from zoneinfo import ZoneInfo
 
 import runner_pause_lease as library
-from runner_pause_lease import pause
+from runner_pause_lease import labels, pause
 from runner_pause_lease.labels import Fleet, Runner
 from runner_pause_lease.lease import LEASE_LABEL, Lease, lease_from_body
 
@@ -231,8 +232,8 @@ class FakeGitHub:
     ) -> str:
         path = arguments[0]
         fields = dict(a.split("=", 1) for a in arguments[1:] if "=" in a)
-        if method == "GET":
-            assert "--paginate" in arguments and "--slurp" in arguments
+        if method == "GET" and "--paginate" in arguments:
+            assert "--slurp" in arguments
             listed = [i for i in self.issues.values() if LEASE_LABEL in i["labels"]]
             size = self.page_size
             return json.dumps(
@@ -258,7 +259,7 @@ class FakeGitHub:
             self.refuse(f"comment {number}")
             self.events.append(f"comment {number}")
             return "{}"
-        if method is None:
+        if method == "GET":
             return json.dumps(issue)
         if method == "PATCH":
             self.refuse("update")
@@ -289,6 +290,7 @@ class AgainstFakeGitHub(unittest.TestCase):
         )
         for target, fake in (
             ("runner_pause_lease.labels.gh_api", self.github.gh_api),
+            ("runner_pause_lease.labels.gh_read", self.github.gh_api),
             ("runner_pause_lease.pause.issue_api", self.github.issue_api),
         ):
             patcher = mock.patch(target, side_effect=fake)
@@ -474,6 +476,37 @@ class TestCommands(AgainstFakeGitHub):
         self.assertIn("pool-a", self.labels(3))
         self.assertEqual(self.github.issues[2]["labels"], [])
 
+    def stalled_registry(self) -> list[str]:
+        """Make every registry read stall, returning the reads attempted."""
+        reads: list[str] = []
+
+        def stall(arguments: list[str], token: str | None = None) -> str:
+            reads.append(arguments[0])
+            raise library.GhTimeout(f"gh api {arguments[0]}: no answer")
+
+        patcher = mock.patch("runner_pause_lease.labels.gh_read", side_effect=stall)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return reads
+
+    def test_a_stalled_read_ends_a_reconcile_before_the_next_lease(self) -> None:
+        # Counted as one lease's failure, each stall would spend a whole read
+        # bound on the next lease too, and a caller holding a lock across the
+        # command with its own deadline could be killed before releasing it.
+        pause.command_pause(FLEET, ["laptop", "other"], NOW)
+        reads = self.stalled_registry()
+        with self.assertRaises(library.GhTimeout):
+            pause.command_reconcile(FLEET, NOW + pause.WINDOW)
+        self.assertEqual(len(reads), 1)
+        self.assertNotIn("pool-a", self.labels(3))
+
+    def test_a_stalled_read_ends_a_resume_before_the_next_lease(self) -> None:
+        pause.command_pause(FLEET, ["laptop", "other"], NOW)
+        reads = self.stalled_registry()
+        with self.assertRaises(library.GhTimeout):
+            pause.command_resume(FLEET, ["laptop", "other"], NOW)
+        self.assertEqual(len(reads), 1)
+
     def test_a_listing_in_an_unexpected_shape_raises(self) -> None:
         # Read as no leases, it would let every check after it pass.
         with (
@@ -604,6 +637,75 @@ class TestFromPython(AgainstFakeGitHub):
         lease = library.Lease("laptop", opened_at, expires_at, (), True)
 
         self.assertTrue(library.needs_restore(lease, now))
+
+
+def bound_of(call: dict[str, Any]) -> float | None:
+    """The timeout a `subprocess.run` call passed, refusing one that is not a
+    finite positive number of seconds: that is no bound at all."""
+    timeout = call.get("timeout")
+    if timeout is not None:
+        assert isinstance(timeout, int | float) and 0 < timeout < float("inf")
+    return timeout
+
+
+class TestStalledGh(unittest.TestCase):
+    """A `gh` call that never answers. A caller may hold a fleet-wide lock while
+    it reads, and would hold it for as long as an unbounded read stalls. A
+    write is the opposite case: killing gh does not cancel a mutation GitHub
+    already received, so a write given up on could land after a later one."""
+
+    @staticmethod
+    def stall(command: list[str], **call: Any) -> Any:
+        """Stall a call that set a bound until that bound; hang one that did not."""
+        timeout = bound_of(call)
+        if timeout is None:
+            raise AssertionError(f"unbounded call would hang: {command}")
+        raise subprocess.TimeoutExpired(command, timeout)
+
+    def test_a_stalled_lease_read_fails_status_and_names_the_read(self) -> None:
+        with (
+            mock.patch("subprocess.run", side_effect=self.stall),
+            self.assertRaisesRegex(library.GhTimeout, r"issues.*no answer within"),
+        ):
+            library.command_status(FLEET, "h", NOW)
+
+    def test_a_stalled_issue_read_fails_and_names_the_read(self) -> None:
+        with (
+            mock.patch("subprocess.run", side_effect=self.stall),
+            self.assertRaisesRegex(library.GhTimeout, r"issues/7.*no answer within"),
+        ):
+            pause.issue_api(["repos/owner/name/issues/7", "--jq", "."], "GET")
+
+    def test_a_stalled_registry_read_fails_and_names_the_read(self) -> None:
+        with (
+            mock.patch("subprocess.run", side_effect=self.stall),
+            self.assertRaisesRegex(library.GhTimeout, r"runners.*no answer within"),
+        ):
+            labels.fetch_runner_payloads(FLEET)
+
+    def test_writes_are_never_given_a_timeout(self) -> None:
+        # Every kind of write this package sends: a label POST and DELETE, an
+        # issue created by `-f` fields with no method or by an explicit POST,
+        # an outcome comment, a PATCH, and the lease label's DELETE. Any of
+        # them given up on could still land after a later operation.
+        calls: list[float | None] = []
+
+        def run(command: list[str], **call: Any) -> Any:
+            calls.append(bound_of(call))
+            return subprocess.CompletedProcess(command, 0, "{}", "")
+
+        runner = Runner(1, "a", ("pool",))
+        with mock.patch("subprocess.run", side_effect=run):
+            labels.restore_labels(FLEET, [runner])
+            labels.strip_routing(FLEET, [runner])
+            pause.issue_api(["repos/owner/name/issues", "-f", "title=t"])
+            pause.issue_api(["repos/owner/name/issues", "-f", "title=t"], "POST")
+            pause.issue_api(["repos/owner/name/issues/7/comments", "-f", "b=c"], "POST")
+            pause.issue_api(["repos/owner/name/issues/7", "-f", "a=b"], "PATCH")
+            pause.issue_api(
+                ["repos/owner/name/issues/7/labels/runner-pause"], "DELETE", True
+            )
+        self.assertEqual(calls, [None] * 7)
 
 
 class TestPythonValidation(unittest.TestCase):

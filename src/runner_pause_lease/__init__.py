@@ -15,6 +15,7 @@ if sys.version_info < (3, 12):  # noqa: UP036 - the point is to run on older one
     sys.exit("runner-pause-lease needs Python 3.12 or newer")
 
 # Below the version check, which has to run first.
+from ._gh import GhTimeout
 from .labels import Fleet, Runner, routing_labels
 from .lease import LEASE_LABEL, Lease, format_time
 from .pause import (
@@ -33,6 +34,7 @@ __all__ = [
     "LEASE_LABEL",
     "PAUSED_STATUS",
     "Fleet",
+    "GhTimeout",
     "Lease",
     "Runner",
     "command_pause",
